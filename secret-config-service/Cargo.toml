@@ -1,0 +1,79 @@
+[package]
+name = "secret-config-service"
+version = "0.2.0"
+edition = "2021"
+
+[[bin]]
+name = "scs-server"
+path = "src/main.rs"
+
+[features]
+default   = []
+tls       = ["dep:rustls", "dep:rustls-pemfile", "dep:tokio-rustls"]
+dev-certs = ["dep:rcgen"]
+
+[dependencies]
+# Web framework
+axum         = { version = "0.7", features = ["macros"] }
+tokio        = { version = "1",   features = ["full"] }
+tower        = { version = "0.4", features = ["full"] }
+tower-http   = { version = "0.5", features = ["cors", "trace", "compression-gzip"] }
+
+# Crypto & Security
+aes-gcm          = "0.10"
+argon2           = "0.5"
+chacha20poly1305 = "0.10"
+hmac             = "0.12"
+sha1             = "0.10"
+sha2             = "0.10"
+rand             = "0.8"
+zeroize          = { version = "1.7", features = ["derive"] }
+base64           = "0.21"
+base32           = "0.4"
+hex              = "0.4"
+regex            = "1"
+urlencoding      = "2"
+
+# TLS (optional)
+rustls         = { version = "0.21", optional = true }
+rustls-pemfile = { version = "1",    optional = true }
+tokio-rustls   = { version = "0.24", optional = true }
+rcgen          = { version = "0.11", optional = true }
+
+# JWT & Auth
+jsonwebtoken = "9"
+
+# Serialization
+serde      = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml       = "0.8"
+url        = "2"
+
+# Database
+sqlx = { version = "0.7", features = ["runtime-tokio-rustls", "sqlite", "uuid", "chrono"] }
+
+# Async
+futures      = "0.3"
+async-trait  = "0.1"
+
+# Observability
+tracing            = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+# Utilities
+uuid        = { version = "1", features = ["v4", "serde"] }
+chrono      = { version = "0.4", features = ["serde"] }
+thiserror   = "1"
+anyhow      = "1"
+dashmap     = "5"
+parking_lot = "0.12"
+dotenvy     = "0.15"
+
+[profile.release]
+opt-level     = 3
+lto           = true
+codegen-units = 1
+strip         = true
+
+[profile.dev]
+opt-level = 1

@@ -1,0 +1,100 @@
+# .golangci.yml — golangci-lint configuration for OCS
+# Run: golangci-lint run ./...
+
+run:
+  timeout: 5m
+  go: "1.22"
+  tests: true
+
+linters-settings:
+  govet:
+    enable-all: true
+  gocyclo:
+    min-complexity: 20
+  goconst:
+    min-len: 3
+    min-occurrences: 3
+  misspell:
+    locale: US
+  lll:
+    line-length: 140
+  goimports:
+    local-prefixes: github.com/observability-control
+  exhaustive:
+    default-signifies-exhaustive: true
+  godot:
+    scope: declarations
+    period: true
+  revive:
+    rules:
+      - name: exported
+      - name: var-naming
+      - name: package-comments
+  gosec:
+    excludes:
+      - G104  # Errors unhandled (too noisy in defer)
+  dupl:
+    threshold: 150
+  funlen:
+    lines: 120
+    statements: 60
+  nestif:
+    min-complexity: 6
+
+linters:
+  disable-all: true
+  enable:
+    # Bugs
+    - govet
+    - errcheck
+    - staticcheck
+    - gosimple
+    - unused
+    - ineffassign
+    - typecheck
+    - bodyclose
+    - contextcheck
+    - nilerr
+    - rowserrcheck
+    - sqlclosecheck
+    # Style
+    - gofmt
+    - goimports
+    - misspell
+    - lll
+    - godot
+    - revive
+    - goconst
+    - dupl
+    - funlen
+    - nestif
+    # Security
+    - gosec
+    # Complexity
+    - gocyclo
+    - gocognit
+    # Misc
+    - exhaustive
+    - exportloopref
+    - godox       # TODO / FIXME / HACK flagging
+    - whitespace
+
+issues:
+  exclude-rules:
+    # Test files are more lenient
+    - path: _test\.go
+      linters:
+        - dupl
+        - funlen
+        - gosec
+        - lll
+    # Generated files
+    - path: ".*\\.pb\\.go"
+      linters:
+        - all
+    # Allow TODOs in comments
+    - linters:
+        - godox
+      text: "TODO"
+  max-issues-per-linter: 50
+  max-same-issues: 10

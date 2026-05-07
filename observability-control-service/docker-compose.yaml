@@ -1,0 +1,218 @@
+version: "3.9"
+
+# ╔══════════════════════════════════════════════════════════════╗
+# ║  Observability Control Service — Full Stack                  ║
+# ║  Services: OCS · Prometheus · Grafana · Loki · Tempo        ║
+# ║            Jaeger · Kafka · Elasticsearch · Redis · Postgres ║
+# ╚══════════════════════════════════════════════════════════════╝
+
+networks:
+  obs-net:
+    driver: bridge
+
+volumes:
+  prometheus_data:
+  grafana_data:
+  loki_data:
+  tempo_data:
+  es_data:
+  postgres_data:
+  redis_data:
+  kafka_data:
+
+services:
+
+  # ── Observability Control Service ──────────────────────────────────────────
+  ocs:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: observability-control-service:latest
+    container_name: ocs
+    restart: unless-stopped
+    ports:
+      - "8080:8080"     # HTTP API
+      - "9090:9090"     # gRPC
+    environment:
+      OCS_ENV: production
+      OCS_LOGGER_LEVEL: info
+      OCS_SERVER_ADDR: ":8080"
+      OCS_TRACING_ENABLED: "true"
+      OCS_TRACING_ENDPOINT: "otel-collector:4317"
+      OCS_AUTH_JWT_SECRET: "${JWT_SECRET:-changeme-in-production}"
+      OCS_STORAGE_DSN: "postgres://ocs:ocs_password@postgres:5432/ocs?sslmode=disable"
+      OCS_STORAGE_REDIS_ADDR: "redis:6379"
+    volumes:
+      - ./config:/app/config:ro
+    depends_on:
+      - postgres
+      - redis
+      - kafka
+      - loki
+      - tempo
+      - otel-collector
+    networks:
+      - obs-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── OpenTelemetry Collector ────────────────────────────────────────────────
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.108.0
+    container_name: otel-collector
+    restart: unless-stopped
+    ports:
+      - "4317:4317"    # OTLP gRPC
+      - "4318:4318"    # OTLP HTTP
+      - "8888:8888"    # Collector internal metrics
+    volumes:
+      - ./deploy/otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    networks:
+      - obs-net
+
+  # ── Prometheus ─────────────────────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.54.0
+    container_name: prometheus
+    restart: unless-stopped
+    ports:
+      - "9091:9090"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=30d"
+      - "--web.enable-lifecycle"
+      - "--web.enable-admin-api"
+    volumes:
+      - prometheus_data:/prometheus
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    networks:
+      - obs-net
+
+  # ── Grafana ────────────────────────────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: grafana
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_PASSWORD:-admin}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_FEATURE_TOGGLES_ENABLE: "traceqlEditor tempoSearch"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+      - loki
+      - tempo
+    networks:
+      - obs-net
+
+  # ── Loki (Log storage) ─────────────────────────────────────────────────────
+  loki:
+    image: grafana/loki:3.2.0
+    container_name: loki
+    restart: unless-stopped
+    ports:
+      - "3100:3100"
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+    volumes:
+      - loki_data:/loki
+      - ./deploy/loki-config.yaml:/etc/loki/local-config.yaml:ro
+    networks:
+      - obs-net
+
+  # ── Tempo (Trace storage) ──────────────────────────────────────────────────
+  tempo:
+    image: grafana/tempo:2.6.0
+    container_name: tempo
+    restart: unless-stopped
+    ports:
+      - "3200:3200"    # HTTP
+      - "4317"         # OTLP gRPC (internal)
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes:
+      - tempo_data:/tmp/tempo
+      - ./deploy/tempo-config.yaml:/etc/tempo.yaml:ro
+    networks:
+      - obs-net
+
+  # ── Kafka (Log streaming) ──────────────────────────────────────────────────
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.7.0
+    container_name: zookeeper
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - obs-net
+
+  kafka:
+    image: confluentinc/cp-kafka:7.7.0
+    container_name: kafka
+    restart: unless-stopped
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: "zookeeper:2181"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:9092"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_RETENTION_HOURS: 168       # 7 days
+      KAFKA_LOG_SEGMENT_BYTES: 1073741824  # 1 GB
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    depends_on:
+      - zookeeper
+    networks:
+      - obs-net
+
+  # ── Redis (dedup / rate-limit state) ───────────────────────────────────────
+  redis:
+    image: redis:7.4-alpine
+    container_name: redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - obs-net
+
+  # ── PostgreSQL (alert rules / silences / history) ─────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: ocs
+      POSTGRES_USER: ocs
+      POSTGRES_PASSWORD: ocs_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./deploy/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - obs-net
+
+  # ── Alertmanager (optional companion) ─────────────────────────────────────
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: alertmanager
+    restart: unless-stopped
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./deploy/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    networks:
+      - obs-net

@@ -1,0 +1,135 @@
+env: production
+
+server:
+  port: 8080
+  read_timeout: 30s
+  write_timeout: 60s
+  idle_timeout: 120s
+
+# ── Cloudflare R2 (default) ───────────────────────────────────────────────────
+storage:
+  provider: r2
+  bucket: my-media-bucket
+  account_id: ${CLOUDFLARE_ACCOUNT_ID}
+  access_key_id: ${R2_ACCESS_KEY_ID}
+  secret_access_key: ${R2_SECRET_ACCESS_KEY}
+  public_base_url: https://media.example.com
+  multipart_threshold_bytes: 5242880
+  multipart_chunk_bytes: 5242880
+  multipart_concurrency: 4
+
+# ── AWS S3 ────────────────────────────────────────────────────────────────────
+# storage:
+#   provider: s3
+#   bucket: my-media-bucket
+#   region: us-east-1
+#   access_key_id: ${AWS_ACCESS_KEY_ID}
+#   secret_access_key: ${AWS_SECRET_ACCESS_KEY}
+#   public_base_url: https://cdn.example.com
+
+# ── Google Cloud Storage ──────────────────────────────────────────────────────
+# storage:
+#   provider: gcs
+#   bucket: my-media-bucket
+#   gcs_credentials_file: /secrets/gcs-sa.json
+#   public_base_url: https://storage.googleapis.com/my-media-bucket
+
+# ── Azure Blob Storage ────────────────────────────────────────────────────────
+# storage:
+#   provider: azure
+#   bucket: my-container
+#   azure_account_name: mystorageacct
+#   secret_access_key: ${AZURE_ACCOUNT_KEY}
+#   public_base_url: https://mystorageacct.blob.core.windows.net/my-container
+
+# ── Firebase Storage ──────────────────────────────────────────────────────────
+# storage:
+#   provider: firebase
+#   firebase_project_id: my-project
+#   firebase_storage_bucket: my-project.appspot.com
+#   gcs_credentials_file: /secrets/firebase-sa.json
+
+# ── Local Filesystem ──────────────────────────────────────────────────────────
+# storage:
+#   provider: local
+#   local_root_path: /var/lib/media-storage
+#   public_base_url: http://localhost:8080/files
+
+# ── In-Memory (testing) ───────────────────────────────────────────────────────
+# storage:
+#   provider: memory
+
+redis:
+  addr: localhost:6379
+  password: ""
+  db: 0
+  pool_size: 10
+
+worker:
+  concurrency: 4
+  job_timeout: 5m
+  max_retries: 3
+
+auth:
+  jwt_secret: ${JWT_SECRET}
+  signed_url_secret: ${SIGNED_URL_SECRET}
+  signed_url_default_ttl: 1h
+  signed_url_max_ttl: 168h
+
+image:
+  max_width: 8000
+  max_height: 8000
+  max_file_size_bytes: 52428800
+  default_quality: 85
+  auto_convert_webp: true
+  strip_exif: true
+  allowed_formats: [jpeg, jpg, png, gif, webp, avif]
+  variants:
+    - { name: thumbnail, width: 200, height: 200, quality: 80, format: webp, fit: cover }
+    - { name: small,     width: 400,               quality: 82, format: webp, fit: inside }
+    - { name: medium,    width: 800,               quality: 85, format: webp, fit: inside }
+    - { name: large,     width: 1600,              quality: 87, format: webp, fit: inside }
+    - { name: og,        width: 1200, height: 630, quality: 85, format: jpeg, fit: cover }
+
+upload:
+  max_file_size_bytes: 104857600
+  allowed_mime_types: [image/*, video/mp4, video/webm, application/pdf]
+  temp_dir: /tmp/media-uploads
+  key_prefix_template: "uploads/{year}/{month}/{uuid}"
+  enable_deduplication: true
+  multipart_enabled: true
+  chunk_size_bytes: 5242880
+  chunk_expiry_duration: 24h
+
+retry:
+  max_attempts: 4
+  initial_interval: 200ms
+  max_interval: 10s
+  multiplier: 2.0
+
+circuit_breaker:
+  enabled: true
+  failure_threshold: 5
+  open_timeout: 30s
+  half_open_success_threshold: 2
+
+telemetry:
+  enabled: false
+  otlp_endpoint: localhost:4318
+  sample_rate: 0.1
+
+cors:
+  allowed_origins: ["https://example.com", "https://app.example.com"]
+  allowed_methods: [GET, POST, PUT, DELETE, OPTIONS]
+  allowed_headers: [Accept, Authorization, Content-Type, X-Request-Id]
+  max_age: 86400
+
+rate_limit:
+  enabled: true
+  requests_per_second: 100
+  burst_size: 200
+  ttl: 1m
+
+log:
+  level: info
+  format: json

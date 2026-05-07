@@ -1,0 +1,256 @@
+---
+# ── Namespace ─────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+  labels:
+    app.kubernetes.io/part-of: observability-control-service
+
+---
+# ── ServiceAccount ────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ocs
+  namespace: observability
+
+---
+# ── Secret (sensitive config) ─────────────────────────────────────────────────
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ocs-secrets
+  namespace: observability
+type: Opaque
+stringData:
+  JWT_SECRET: "REPLACE_WITH_STRONG_SECRET"
+  SLACK_WEBHOOK_URL: "https://hooks.slack.com/..."
+  PAGERDUTY_ROUTING_KEY: "REPLACE"
+  DB_DSN: "postgres://ocs:REPLACE@postgres:5432/ocs?sslmode=require"
+
+---
+# ── ConfigMap ─────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ocs-config
+  namespace: observability
+data:
+  config.yaml: |
+    env: production
+    server:
+      addr: ":8080"
+    tracing:
+      enabled: true
+      endpoint: "otel-collector:4317"
+      sampling_ratio: 0.1
+    metrics:
+      enabled: true
+    collector:
+      log_ingestion:
+        enabled: true
+        sources: [kafka]
+    alert:
+      enabled: true
+      evaluation_interval: 30s
+    multi_tenant:
+      enabled: true
+
+---
+# ── Deployment ────────────────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ocs
+  namespace: observability
+  labels:
+    app: ocs
+    app.kubernetes.io/name: observability-control-service
+    app.kubernetes.io/version: "1.0.0"
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: ocs
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: ocs
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: ocs
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        fsGroup: 65534
+      terminationGracePeriodSeconds: 60
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: ocs
+      containers:
+        - name: ocs
+          image: observability-control-service:1.0.0
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: grpc
+              containerPort: 9090
+              protocol: TCP
+          env:
+            - name: OCS_ENV
+              value: production
+            - name: OCS_AUTH_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: ocs-secrets
+                  key: JWT_SECRET
+            - name: OCS_STORAGE_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: ocs-secrets
+                  key: DB_DSN
+            - name: OCS_ALERT_CHANNELS_SLACK_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: ocs-secrets
+                  key: SLACK_WEBHOOK_URL
+          volumeMounts:
+            - name: config
+              mountPath: /app/config
+              readOnly: true
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "2000m"
+              memory: "1Gi"
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 2
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sleep", "5"]  # drain connections before SIGTERM
+      volumes:
+        - name: config
+          configMap:
+            name: ocs-config
+
+---
+# ── Service ───────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: ocs
+  namespace: observability
+  labels:
+    app: ocs
+spec:
+  selector:
+    app: ocs
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+    - name: grpc
+      port: 9090
+      targetPort: grpc
+  type: ClusterIP
+
+---
+# ── HorizontalPodAutoscaler ───────────────────────────────────────────────────
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: ocs
+  namespace: observability
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: ocs
+  minReplicas: 3
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80
+
+---
+# ── PodDisruptionBudget ───────────────────────────────────────────────────────
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: ocs-pdb
+  namespace: observability
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: ocs
+
+---
+# ── Ingress ───────────────────────────────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ocs
+  namespace: observability
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - ocs.example.com
+      secretName: ocs-tls
+  rules:
+    - host: ocs.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: ocs
+                port:
+                  name: http

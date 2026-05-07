@@ -1,0 +1,33 @@
+version: "3.9"
+
+services:
+  analytics:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"   # public ingest API
+      - "8081:8081"   # admin API
+    environment:
+      LISTEN_ADDR: ":8080"
+      ADMIN_ADDR: ":8081"
+      ADMIN_API_KEY: "${ADMIN_API_KEY:-dev-secret-key}"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  dashboard:
+    build:
+      context: ./ui
+      dockerfile: Dockerfile.ui
+    ports:
+      - "3000:80"
+    environment:
+      VITE_ADMIN_API_URL: "http://localhost:8081"
+      VITE_ADMIN_API_KEY: "${ADMIN_API_KEY:-dev-secret-key}"
+    depends_on:
+      - analytics
+    restart: unless-stopped

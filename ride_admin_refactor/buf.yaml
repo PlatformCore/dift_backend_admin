@@ -1,0 +1,15 @@
+# buf.yaml — Buf workspace config
+version: v2
+
+modules:
+  - path: proto
+
+lint:
+  use:
+    - STANDARD
+  except:
+    - PACKAGE_VERSION_SUFFIX   # we use v1 suffix already
+
+breaking:
+  use:
+    - FILE

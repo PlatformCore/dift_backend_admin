@@ -1,0 +1,113 @@
+version: "3.9"
+
+services:
+  # ── NATS JetStream ──────────────────────────────────────────────────────────
+  nats:
+    image: nats:2.10-alpine
+    command: ["-js", "-m", "8222", "--name", "webhook-nats"]
+    ports:
+      - "4222:4222"   # client
+      - "8222:8222"   # monitoring
+    volumes:
+      - nats-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8222/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ── Redis (idempotency + DLQ) ───────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    command: redis-server --save 60 1 --loglevel warning
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ── Webhook Gateway ─────────────────────────────────────────────────────────
+  gateway:
+    build: .
+    ports:
+      - "8080:8080"   # webhook ingress
+      - "9090:9090"   # admin API
+    environment:
+      WHG_NATS_URL: nats://nats:4222
+      WHG_REDIS_ADDR: redis:6379
+      WHG_OTLP_ENDPOINT: jaeger:4317
+      WHG_GITHUB_ENABLED: "true"
+      WHG_GITHUB_WEBHOOK_SECRET: ${WHG_GITHUB_WEBHOOK_SECRET:-changeme}
+      WHG_LINE_ENABLED: "false"
+      WHG_LINE_CHANNEL_SECRET: ${WHG_LINE_CHANNEL_SECRET:-}
+      WHG_STRIPE_ENABLED: "false"
+      WHG_STRIPE_WEBHOOK_SECRET: ${WHG_STRIPE_WEBHOOK_SECRET:-}
+      WHG_OMISE_ENABLED: "false"
+      WHG_OMISE_WEBHOOK_SECRET: ${WHG_OMISE_WEBHOOK_SECRET:-}
+      WHG_CF_ENABLED: "false"
+      WHG_PAYMENT_ENABLED: "false"
+      LOG_LEVEL: info
+    depends_on:
+      nats:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ── Prometheus ──────────────────────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.54.0
+    ports:
+      - "9091:9090"
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+    depends_on:
+      - gateway
+
+  # ── Grafana ─────────────────────────────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:11.2.0
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      - prometheus
+
+  # ── Jaeger (distributed tracing UI) ─────────────────────────────────────────
+  jaeger:
+    image: jaegertracing/all-in-one:1.61
+    ports:
+      - "16686:16686"  # Jaeger UI
+      - "4317:4317"    # OTLP gRPC
+      - "4318:4318"    # OTLP HTTP
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+
+  # ── NATS surveyor (optional NATS metrics) ────────────────────────────────────
+  nats-surveyor:
+    image: natsio/nats-surveyor:latest
+    command: ["-s", "nats://nats:4222", "-p", "7777", "--accounts"]
+    ports:
+      - "7777:7777"
+    depends_on:
+      nats:
+        condition: service_healthy
+
+volumes:
+  nats-data:
+  redis-data:
+  prometheus-data:
+  grafana-data:

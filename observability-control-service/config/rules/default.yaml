@@ -1,0 +1,122 @@
+groups:
+  # ── Infrastructure Rules ────────────────────────────────────────────────
+  - name: infrastructure
+    rules:
+      - name: HighCPUUsage
+        expr: |
+          100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 90
+        for: 5m
+        severity: critical
+        labels:
+          team: infrastructure
+          env: production
+        annotations:
+          summary: "High CPU on {{ $labels.instance }}"
+          description: "CPU usage is above 90% for more than 5 minutes."
+          runbook: "https://wiki.internal/runbooks/high-cpu"
+
+      - name: HighMemoryUsage
+        expr: |
+          (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 > 85
+        for: 10m
+        severity: warning
+        labels:
+          team: infrastructure
+        annotations:
+          summary: "High memory on {{ $labels.instance }}"
+          description: "Memory usage above 85% for 10 minutes."
+
+      - name: DiskSpaceLow
+        expr: |
+          (node_filesystem_avail_bytes{fstype!="tmpfs"} / node_filesystem_size_bytes) * 100 < 15
+        for: 5m
+        severity: warning
+        labels:
+          team: infrastructure
+        annotations:
+          summary: "Low disk space on {{ $labels.instance }}"
+          description: "Less than 15% disk free on {{ $labels.device }}."
+
+      - name: DiskSpaceCritical
+        expr: |
+          (node_filesystem_avail_bytes{fstype!="tmpfs"} / node_filesystem_size_bytes) * 100 < 5
+        for: 2m
+        severity: critical
+        labels:
+          team: infrastructure
+        annotations:
+          summary: "CRITICAL: Disk almost full on {{ $labels.instance }}"
+
+  # ── Application Rules ───────────────────────────────────────────────────
+  - name: application
+    rules:
+      - name: HighErrorRate
+        expr: |
+          rate(http_requests_total{status_code=~"5.."}[5m])
+          / rate(http_requests_total[5m]) > 0.05
+        for: 2m
+        severity: critical
+        labels:
+          team: backend
+        annotations:
+          summary: "High HTTP 5xx error rate on {{ $labels.service }}"
+          description: "Error rate above 5% for 2 minutes."
+          runbook: "https://wiki.internal/runbooks/high-error-rate"
+
+      - name: HighP99Latency
+        expr: |
+          histogram_quantile(0.99, rate(http_request_duration_seconds_bucket[5m])) > 2.0
+        for: 5m
+        severity: warning
+        labels:
+          team: backend
+        annotations:
+          summary: "P99 latency > 2s on {{ $labels.service }}"
+          description: "99th percentile latency exceeded 2 seconds."
+
+      - name: ServiceDown
+        expr: up == 0
+        for: 1m
+        severity: critical
+        labels:
+          team: oncall
+        annotations:
+          summary: "Service {{ $labels.job }} is DOWN"
+          description: "Prometheus target {{ $labels.instance }} has been down for 1 minute."
+          runbook: "https://wiki.internal/runbooks/service-down"
+
+  # ── Observability Control Service Self-Monitoring ───────────────────────
+  - name: ocs-self
+    rules:
+      - name: OCSHighLogDropRate
+        expr: |
+          rate(ocs_logs_dropped_total[5m]) > 100
+        for: 2m
+        severity: warning
+        labels:
+          team: platform
+        annotations:
+          summary: "OCS is dropping logs"
+          description: "Log drop rate exceeded 100/s — buffer may be full or exporters slow."
+
+      - name: OCSExporterErrors
+        expr: |
+          rate(ocs_export_batch_errors_total[5m]) > 1
+        for: 5m
+        severity: warning
+        labels:
+          team: platform
+        annotations:
+          summary: "OCS exporter {{ $labels.exporter }} is failing"
+          description: "Export failures on {{ $labels.exporter }} for 5 minutes."
+
+      - name: OCSAlertEngineDown
+        expr: |
+          ocs_active_alerts{alertname="OCSAlertEngineHeartbeat"} == 0
+        for: 2m
+        severity: critical
+        labels:
+          team: platform
+        annotations:
+          summary: "OCS alert engine heartbeat missing"
+          description: "The alert engine has not produced a heartbeat in 2 minutes."

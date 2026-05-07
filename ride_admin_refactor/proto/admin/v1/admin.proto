@@ -1,0 +1,182 @@
+// proto/admin/v1/admin.proto
+// Protobuf definitions for the ride-admin-service gRPC interface.
+// Compile with: buf generate  (or: protoc --go_out=. --go-grpc_out=. *.proto)
+
+syntax = "proto3";
+
+package admin.v1;
+
+option go_package = "github.com/yourorg/ride-admin-service/proto/admin/v1;adminv1";
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/empty.proto";
+
+// ─── Coupon Admin Service ─────────────────────────────────────────────────────
+// Exposed BY admin-service so other services can call it.
+// Also used as a client to call the coupon microservice's admin endpoint.
+
+service CouponAdminService {
+  // Admin → Coupon Service (push coupon creation)
+  rpc AdminCreateCoupon(AdminCreateCouponRequest) returns (AdminCreateCouponResponse);
+  rpc AdminUpdateCoupon(AdminUpdateCouponRequest) returns (google.protobuf.Empty);
+  rpc AdminDeleteCoupon(AdminDeleteCouponRequest) returns (google.protobuf.Empty);
+  rpc AdminGrantCoupon(AdminGrantCouponRequest)   returns (google.protobuf.Empty);
+}
+
+message AdminCreateCouponRequest {
+  string coupon_id     = 1;
+  string code          = 2;
+  string type          = 3; // "flat" | "percentage" | "free_ride" | ...
+  double amount        = 4;
+  optional double max_discount  = 5;
+  double min_order     = 6;
+  int32  total_quota   = 7;   // -1 = unlimited
+  int32  per_user_quota = 8;
+  google.protobuf.Timestamp expires_at = 9;
+}
+
+message AdminCreateCouponResponse {
+  bool success = 1;
+}
+
+message AdminUpdateCouponRequest {
+  string coupon_id           = 1;
+  optional double amount     = 2;
+  optional double max_discount = 3;
+  optional google.protobuf.Timestamp expires_at = 4;
+}
+
+message AdminDeleteCouponRequest {
+  string coupon_id = 1;
+}
+
+message AdminGrantCouponRequest {
+  string coupon_id     = 1;
+  repeated string user_ids = 2; // empty = broadcast via segment
+  string segment_json  = 3;     // JSON-encoded Segment if targeted
+}
+
+// ─── Member Admin Service ─────────────────────────────────────────────────────
+
+service MemberAdminService {
+  rpc GetUserDetail(GetUserDetailRequest)       returns (UserDetailResponse);
+  rpc GetDriverDetail(GetDriverDetailRequest)   returns (DriverDetailResponse);
+  rpc UpdateUserStatus(UpdateStatusRequest)     returns (google.protobuf.Empty);
+  rpc UpdateDriverStatus(UpdateStatusRequest)   returns (google.protobuf.Empty);
+  rpc VerifyDriver(VerifyDriverRequest)         returns (google.protobuf.Empty);
+}
+
+message GetUserDetailRequest   { string user_id = 1; }
+message GetDriverDetailRequest { string driver_id = 1; }
+
+message UserDetailResponse {
+  string user_id     = 1;
+  string status      = 2;
+  string email       = 3;
+  string phone       = 4;
+  string full_name   = 5;
+  int32  total_trips = 6;
+  double total_spent = 7;
+  google.protobuf.Timestamp created_at    = 8;
+  google.protobuf.Timestamp last_active_at = 9;
+}
+
+message DriverDetailResponse {
+  string driver_id          = 1;
+  string status             = 2;
+  string email              = 3;
+  string full_name          = 4;
+  string verification_status = 5;
+  int32  total_trips        = 6;
+  double rating             = 7;
+  double acceptance_rate    = 8;
+  google.protobuf.Timestamp created_at = 9;
+}
+
+message UpdateStatusRequest {
+  string member_id = 1;
+  string status    = 2;
+  string reason    = 3;
+}
+
+message VerifyDriverRequest {
+  string driver_id = 1;
+  bool   approved  = 2;
+  string note      = 3;
+}
+
+// ─── Pricing Admin Service ────────────────────────────────────────────────────
+
+service PricingAdminService {
+  // Admin calls this to tell pricing service to invalidate its local cache
+  rpc InvalidateConfigCache(InvalidateConfigRequest) returns (google.protobuf.Empty);
+  // Admin calls this to get the current effective pricing (from pricing service's computed state)
+  rpc GetEffectivePricing(GetEffectivePricingRequest) returns (EffectivePricingResponse);
+}
+
+message InvalidateConfigRequest {
+  string zone_id = 1; // empty = invalidate global
+}
+
+message GetEffectivePricingRequest {
+  string zone_id = 1;
+}
+
+message EffectivePricingResponse {
+  string zone_id          = 1;
+  double base_fare        = 2;
+  double price_per_km     = 3;
+  double price_per_min    = 4;
+  double min_fare         = 5;
+  double current_multiplier = 6; // current combined surge multiplier
+  int32  version          = 7;
+  google.protobuf.Timestamp as_of = 8;
+}
+
+// ─── Promotion Admin Service ──────────────────────────────────────────────────
+
+service PromotionAdminService {
+  rpc AdminSyncPromotion(SyncPromotionRequest) returns (google.protobuf.Empty);
+  rpc AdminDeletePromotion(AdminDeletePromotionRequest) returns (google.protobuf.Empty);
+}
+
+message SyncPromotionRequest {
+  string promotion_id = 1;
+  string title        = 2;
+  string status       = 3;
+  string banner_url   = 4;
+  google.protobuf.Timestamp start_at = 5;
+  google.protobuf.Timestamp end_at   = 6;
+  string targeting_json = 7; // JSON-encoded Segment
+}
+
+message AdminDeletePromotionRequest {
+  string promotion_id = 1;
+}
+
+// ─── Admin Service (exposed by admin-service for internal use) ────────────────
+// Other services can call this to verify an admin's identity or permissions.
+
+service AdminAuthService {
+  rpc VerifyToken(VerifyTokenRequest) returns (VerifyTokenResponse);
+  rpc CheckPermission(CheckPermissionRequest) returns (CheckPermissionResponse);
+}
+
+message VerifyTokenRequest {
+  string token = 1;
+}
+
+message VerifyTokenResponse {
+  bool   valid    = 1;
+  string admin_id = 2;
+  repeated string roles = 3;
+}
+
+message CheckPermissionRequest {
+  string admin_id   = 1;
+  string permission = 2;
+}
+
+message CheckPermissionResponse {
+  bool allowed = 1;
+}

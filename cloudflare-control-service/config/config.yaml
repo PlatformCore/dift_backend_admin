@@ -1,0 +1,43 @@
+server:
+  host: "0.0.0.0"
+  port: 8080
+  mode: "release"          # debug | release
+  read_timeout: "30s"
+  write_timeout: "30s"
+
+cloudflare:
+  api_token: "${CF_API_TOKEN}"         # preferred (scoped token)
+  # api_key: "${CF_API_KEY}"           # alternative (global key)
+  # email: "${CF_EMAIL}"               # required with api_key
+  account_id: "${CF_ACCOUNT_ID}"
+  default_zone_id: "${CF_ZONE_ID}"
+  retry_max: 3
+  retry_delay: "500ms"
+  request_timeout: "60s"
+
+database:
+  dsn: "${DATABASE_DSN}"               # postgres://user:pass@host:5432/db?sslmode=require
+  max_open_conns: 25
+  max_idle_conns: 5
+  conn_max_lifetime: "5m"
+
+redis:
+  addr: "${REDIS_ADDR}"                # redis:6379
+  password: "${REDIS_PASSWORD}"
+  db: 0
+  pool_size: 10
+  cache_ttl: "5m"                      # local DNS/rule cache TTL
+
+auth:
+  jwt_secret: "${JWT_SECRET}"          # min 32 chars
+  jwt_expiry: "24h"
+  api_key_header: "X-API-Key"
+
+rate_limit:
+  requests_per_second: 100
+  burst_size: 200
+
+audit:
+  enabled: true
+  retain_days: 90
+  async_write: true                    # non-blocking audit writes
