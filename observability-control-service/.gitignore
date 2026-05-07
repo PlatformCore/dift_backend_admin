@@ -1,0 +1,38 @@
+# Binaries
+bin/
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Test & coverage
+*.test
+coverage.out
+coverage.html
+test-results.txt
+gosec.sarif
+
+# Environment
+.env
+.env.local
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Go build cache
+vendor/
+
+# Docker volumes (local dev)
+data/
+
+# Kubernetes secrets (never commit)
+*-secret.yaml
+*-secrets.yaml
+kubeconfig

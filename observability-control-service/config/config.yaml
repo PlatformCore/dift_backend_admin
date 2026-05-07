@@ -1,0 +1,242 @@
+# ╔══════════════════════════════════════════════════════════╗
+# ║   Observability Control Service — Production Config      ║
+# ╚══════════════════════════════════════════════════════════╝
+
+env: production
+version: "1.0.0"
+
+# ── HTTP / gRPC Server ───────────────────────────────────────────────────────
+server:
+  addr: ":8080"
+  grpc_addr: ":9090"
+  read_timeout: "30s"
+  write_timeout: "30s"
+  shutdown_timeout: "30s"
+  tls:
+    enabled: false
+    cert_file: "/etc/ocs/tls/tls.crt"
+    key_file:  "/etc/ocs/tls/tls.key"
+    ca_file:   "/etc/ocs/tls/ca.crt"
+  rate_limit:
+    enabled: true
+    requests_per_second: 5000
+    burst: 10000
+
+# ── Logging ──────────────────────────────────────────────────────────────────
+logger:
+  level: "info"           # debug | info | warn | error
+  format: "json"          # json | console
+  output_paths:
+    - "stdout"
+    # - "/var/log/ocs/service.log"   # enable for file output with rotation
+  sampling:
+    initial: 100          # log first 100 per second per level
+    thereafter: 10        # then 1-in-10 to suppress floods
+
+# ── Distributed Tracing ──────────────────────────────────────────────────────
+tracing:
+  enabled: true
+  service_name: "observability-control-service"
+  endpoint: "otel-collector:4317"   # OTLP gRPC
+  sampling_ratio: 0.1               # 10% head-based sampling
+  propagators:
+    - tracecontext                  # W3C TraceContext
+    - baggage                       # W3C Baggage
+    # - b3                          # Zipkin B3 (needs contrib package)
+  timeout: "10s"
+  insecure: true                    # set false in prod with mTLS
+
+# ── Prometheus Metrics ───────────────────────────────────────────────────────
+metrics:
+  enabled: true
+  path: "/metrics"
+  namespace: "ocs"
+  subsystem: ""
+  push_gateway: ""                  # e.g. "http://pushgateway:9091"
+  push_interval: "15s"
+  retention: "168h"                 # 7 days
+
+# ── Collector Pipeline ───────────────────────────────────────────────────────
+collector:
+  buffer_size: 50000
+  flush_interval: "5s"
+
+  log_ingestion:
+    enabled: true
+    sources:
+      - kafka
+      - http
+      # - syslog
+    kafka_brokers:
+      - "kafka-1:9092"
+      - "kafka-2:9092"
+      - "kafka-3:9092"
+    kafka_topics:
+      - "app-logs"
+      - "access-logs"
+      - "audit-logs"
+    kafka_group: "ocs-log-consumer"
+    max_batch_size: 2000
+
+  scrape_targets:
+    - name: "api-gateway"
+      url: "http://api-gateway:8080/metrics"
+      interval: "15s"
+      timeout: "5s"
+      labels:
+        env: "production"
+        tier: "gateway"
+    - name: "auth-service"
+      url: "http://auth-service:8080/metrics"
+      interval: "15s"
+      timeout: "5s"
+      labels:
+        env: "production"
+        tier: "backend"
+
+  trace_pipeline:
+    enabled: true
+    receiver_port: 4318       # OTLP HTTP receiver
+    max_spans_per_sec: 100000
+
+  processors:
+    redaction:
+      enabled: true
+      fields:
+        - password
+        - passwd
+        - secret
+        - token
+        - api_key
+        - authorization
+        - credit_card
+        - ssn
+    tail_sampling:
+      enabled: true
+      decision_wait: "10s"
+      num_traces: 50000
+      policies:
+        - name: "always-sample-errors"
+          type: "status_code"
+          rate: 1.0
+        - name: "sample-high-latency"
+          type: "latency"
+          rate: 1.0
+        - name: "default-rate"
+          type: "rate_limiting"
+          rate: 0.1
+    enrichment:
+      enabled: true
+      attributes:
+        cluster: "prod-us-east-1"
+        region: "us-east-1"
+        environment: "production"
+
+  exporters:
+    loki:
+      enabled: true
+      url: "http://loki:3100"
+      tenant_id: "default"
+      timeout: "10s"
+      batch_size: 1000
+    prometheus_remote:
+      enabled: false
+      url: "http://prometheus:9090/api/v1/write"
+    tempo:
+      enabled: true
+      endpoint: "tempo:4317"
+      insecure: true
+    elasticsearch:
+      enabled: false
+      addresses:
+        - "http://elasticsearch:9200"
+      index: "ocs-logs"
+      username: "elastic"
+      password: ""   # use OCS_COLLECTOR_EXPORTERS_ELASTICSEARCH_PASSWORD env var
+    s3:
+      enabled: false
+      bucket: "ocs-telemetry-archive"
+      region: "us-east-1"
+      prefix: "logs/"
+      endpoint: ""   # MinIO: "http://minio:9000"
+
+# ── Alert Engine ─────────────────────────────────────────────────────────────
+alert:
+  enabled: true
+  evaluation_interval: "30s"
+  rules_dir: "config/rules"
+
+  channels:
+    slack:
+      enabled: true
+      webhook_url: ""    # OCS_ALERT_CHANNELS_SLACK_WEBHOOK_URL
+      channel: "#alerts"
+      icon_emoji: ":fire:"
+    pager_duty:
+      enabled: false
+      routing_key: ""    # OCS_ALERT_CHANNELS_PAGER_DUTY_ROUTING_KEY
+    email:
+      enabled: false
+      smtp_host: "smtp.example.com"
+      smtp_port: 587
+      from: "alerts@example.com"
+      to:
+        - "oncall@example.com"
+      username: ""
+      password: ""
+    webhook:
+      enabled: false
+      url: "https://your-webhook.example.com/alerts"
+      secret: ""
+    ops_genie:
+      enabled: false
+      api_key: ""
+      region: "us"
+
+  deduplication:
+    enabled: true
+    window: "5m"
+
+  grouping:
+    enabled: true
+    wait: "30s"       # wait 30s before sending first group
+    interval: "5m"    # send grouped updates every 5m
+    by:
+      - alertname
+      - severity
+      - env
+
+# ── Authentication ────────────────────────────────────────────────────────────
+auth:
+  enabled: true
+  jwt:
+    secret: ""         # OCS_AUTH_JWT_SECRET
+    expiry: "24h"
+    issuer: "observability-control-service"
+  oidc:
+    enabled: false
+    provider_url: "https://accounts.google.com"
+    client_id: ""
+    client_secret: ""
+  api_keys: []         # OCS_AUTH_API_KEYS (comma-separated or override per deployment)
+
+# ── Storage ────────────────────────────────────────────────────────────────────
+storage:
+  driver: "postgres"
+  dsn: "postgres://ocs:password@postgres:5432/ocs?sslmode=require"
+  max_conns: 20
+  redis:
+    addr: "redis:6379"
+    password: ""
+    db: 0
+    pool_size: 20
+
+# ── Multi-Tenant ───────────────────────────────────────────────────────────────
+multi_tenant:
+  enabled: true
+  default_tenant: "default"
+  header_name: "X-Tenant-ID"
+  allowed_tenants:
+    - default
+    - tenant-a
+    - tenant-b

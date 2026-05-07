@@ -1,0 +1,86 @@
+# configs/config.yaml
+# Development configuration — override with environment variables in production.
+
+app:
+  name: ride-admin-service
+  env: development
+  version: "1.0.0"
+
+http:
+  addr: ":8080"
+  read_timeout: 15s
+  write_timeout: 30s
+  shutdown_timeout: 10s
+  rate_limit: 200          # requests per window
+  rate_limit_window: 1m
+  cors_origins:
+    - "http://localhost:3000"
+    - "http://localhost:5173"
+
+grpc:
+  addr: ":9090"
+
+database:
+  dsn: "postgres://admin:secret@localhost:5432/ride_admin?sslmode=disable"
+  max_conns: 20
+  min_conns: 2
+  max_conn_lifetime: 30m
+  max_conn_idle_time: 5m
+
+redis:
+  addrs:
+    - "localhost:6379"
+  password: ""
+  db: 0
+  pool_size: 20
+  cluster: false
+
+kafka:
+  brokers:
+    - "localhost:9092"
+  group_id: ride-admin-service
+  max_retries: 3
+
+aws:
+  region: ap-southeast-1
+  s3_bucket: ride-admin-media
+  s3_endpoint: "http://localhost:9000"   # MinIO for local dev
+  cdn_base_url: "http://localhost:9000/ride-admin-media"
+
+jwt:
+  secret: "dev-secret-change-in-production-must-be-32-chars"
+  issuer: ride-admin-service
+  expiry: 24h
+  mfa_required: false
+
+services:
+  coupon_service: "localhost:9001"
+  promotion_service: "localhost:9002"
+  user_coupon_service: "http://localhost:9015"
+  user_reward_service: "http://localhost:9016"
+  reward_service: "http://localhost:9017"
+  gateway_insentive_service: "http://localhost:9018"
+  member_service: "localhost:9003"
+  pricing_service: "localhost:9004"
+  pricing_policy_service: "http://localhost:19102"
+  pricing_signals_service: "localhost:9014"
+  partner_service: "http://localhost:9005"
+  notification_service: "localhost:9006"
+  massenger_service: "http://localhost:8089"
+  elixir_service: "http://localhost:4000"
+  user_trip_history_service: "http://localhost:8083"
+  user_transaction_history_service: "http://localhost:8084"
+  user_profile_service: "http://localhost:8085"
+  user_order_history_service: "http://localhost:8086"
+  user_member_service: "http://localhost:8087"
+  user_insentive_history_service: "http://localhost:8088"
+  driver_rewards_service: "http://localhost:8092"
+  driver_profile_service: "http://localhost:8093"
+  driver_history_service: "http://localhost:8094"
+  auth_service: "http://localhost:8081"
+  access_control_service: "http://localhost:8082"
+  analys_service: "http://localhost:9020"
+
+logging:
+  level: debug
+  format: console    # "json" in production

@@ -1,0 +1,95 @@
+version: "3.9"
+
+services:
+  app:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      STORAGE_MEDIA_ENV: development
+      STORAGE_MEDIA_STORAGE_PROVIDER: local
+      STORAGE_MEDIA_STORAGE_LOCAL_ROOT_PATH: /data/media
+      STORAGE_MEDIA_STORAGE_PUBLIC_BASE_URL: http://localhost:8080/files
+      STORAGE_MEDIA_AUTH_SIGNED_URL_SECRET: dev-secret-change-in-prod
+      STORAGE_MEDIA_REDIS_ADDR: redis:6379
+      STORAGE_MEDIA_LOG_FORMAT: console
+      STORAGE_MEDIA_LOG_LEVEL: debug
+      STORAGE_MEDIA_TELEMETRY_ENABLED: "true"
+      STORAGE_MEDIA_TELEMETRY_OTLP_ENDPOINT: jaeger:4318
+    volumes:
+      - media-data:/data/media
+      - ./config/config.yaml:/etc/storage-media-service/config.yaml:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --save 60 1 --loglevel warning
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # MinIO — S3-compatible local storage (alternative to "local" provider)
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    profiles:
+      - minio
+
+  # Jaeger — distributed tracing UI
+  jaeger:
+    image: jaegertracing/all-in-one:1.56
+    ports:
+      - "16686:16686"  # Jaeger UI
+      - "4318:4318"    # OTLP HTTP
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    profiles:
+      - tracing
+
+  # Prometheus + Grafana — metrics
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./scripts/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    profiles:
+      - monitoring
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    depends_on:
+      - prometheus
+    profiles:
+      - monitoring
+
+volumes:
+  media-data:
+  redis-data:
+  minio-data:
